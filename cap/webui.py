@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import hashlib
 import tempfile
 from flask import Flask, render_template, request
 from cap import CipherSpec, cipher_parser
@@ -81,22 +82,48 @@ def runzeroization():
 def fault_simulation():
     return render_template("faultsimulation.html")
 
+tagInfo = {}    # Map from tag to (workdir)
 @webapp.route("/runfaultsimulation", methods=["POST"])
 def runfaultsimulation():
+    global tagInfo
     data = {}
     try:
         requestJSON = json.loads(request.data.decode())
+        if "tag" in requestJSON:
+            # Request comes from an in-progress execution
+            inProgressTag = requestJSON["tag"]
+            if inProgressTag in tagInfo:
+                workdir = tagInfo[inProgressTag]
+                stats = get_fault_stats(workdir)
+                if stats['total_simulations'] == stats['total_faults']:
+                    # Simulation Completed Return results
+                    data['output'] = stats
+                    return json.dumps(data)
+                else:
+                    data['tag'] = inProgressTag
+                    data['started'] = stats['total_simulations']
+                    data['total'] = stats['total_faults']
+                    return json.dumps(data)
+        # Start a new simulation and return the tag
+        workdir = tempfile.TemporaryDirectory().name
+        inProgressTag = hashlib.md5(workdir.encode()).hexdigest()
+        print(workdir)
+        os.mkdir(workdir)
+
         input_code : str = requestJSON["fileContents"]
         bitflips : int = int(requestJSON["bitflips"])
         faultsPerByte : int = int(requestJSON["faultsPerByte"])
-        with tempfile.NamedTemporaryFile() as infile:
-            infile.file.write(input_code.encode())
-            infile.file.close()
-            workdir, error = run_fault_simulation(infile.name, bitflips, faultsPerByte)
-            if error != "":
-                data['error'] = error
-            else:
-                data['output'] = json.dumps(get_fault_stats(workdir))
+
+        infilename = os.path.join(workdir,"inputfile.c")
+        with open(infilename, "w+") as infile:
+            infile.write(input_code)
+
+        workdir, error = run_fault_simulation(infilename, bitflips, faultsPerByte, False, workdir)
+        if error != "":
+            data['error'] = error
+        else:
+            tagInfo[inProgressTag] = workdir
+            data['tag'] = inProgressTag
     except ParseException as e:
         data['error'] = "Parse error: " + str(e)
     return json.dumps(data)

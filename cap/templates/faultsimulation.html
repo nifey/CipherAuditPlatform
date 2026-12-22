@@ -13,29 +13,82 @@
 {% block additional_header %}
 Bitflips per byte:  <input id="bitflips"      style="width:30px" type="number" min="1" max="8" value="3">
 Faults per byte:    <input id="faultsPerByte" style="width:40px" type="number" min="1" max="20" value="5">
+<input id="simulationInProgress" type="hidden" value="false">
 {% endblock additional_header %}
 
 {% block get_run_parameters %}
 parameters["bitflips"] = document.getElementById('bitflips').value;
 parameters["faultsPerByte"] = document.getElementById('faultsPerByte').value;
+if (document.getElementById('simulationInProgress').value == "true") {
+    outputEditor.setValue("Simulation already in progress. Please wait till it completes.")
+    return; // Simulation already in progress
+} else {
+    document.getElementById('simulationInProgress').value = "true"
+}
 {% endblock get_run_parameters %}
 
 {% block output_formatting %}
-var faultStats = JSON.parse(data['output'])
-var formattedOutput = ""
-formattedOutput += "# Fault simulation statistics\n"
-formattedOutput += "Total simulations   : " + faultStats['total_simulations'] + "\n";
-formattedOutput += "Termination Reasons : \n";
-formattedOutput += "- Normal exit with altered output : " + faultStats['termination_reason']['normal-incorrect'] + "\n";
-formattedOutput += "- Normal exit with correct output : " + faultStats['termination_reason']['normal-correct'] + "\n";
-formattedOutput += "- Terminated due to timeout       : " + faultStats['termination_reason']['timeout'] + "\n";
-for (reason in faultStats['termination_reason']) {
-    if (reason.startsWith("SIG"))
-        formattedOutput += "- Terminated due to signal " + reason + " : " + faultStats['termination_reason'][reason] + "\n";
+if ('tag' in data) {
+    const sleep = ms => new Promise(res => setTimeout(res, ms));
+    async function getUpdate(inprogresstag) {
+        var parameters = {};
+        parameters["tag"] = inprogresstag;
+        var finished = false;
+        var data;
+        while (!finished) {
+            data = await fetch('runfaultsimulation', {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain' },
+                body: JSON.stringify(parameters)
+            })
+            .then(response => {
+                if (!response.ok)
+                    throw new Error(`HTTP error! Status: ${response.status}`);
+                return response.json();
+            })
+            .then(data => {
+                if ('error' in data) {
+                    finished = true;
+                } else if ('output' in data) {
+                    finished = true;
+                }
+                if (!finished) {
+                    var progress = String(data["started"]) + " / " + String(data["total"])
+                    outputEditor.setValue("Fault simulation in progress : " + progress + " finished");
+                }
+                return data;
+            })
+            .catch(error => {
+                console.error('Error sending POST :', error);
+            });
+            await sleep (1000);
+        }
+        return data;
+    }
+    var inprogresstag = data['tag']
+    getUpdate(inprogresstag).then(data => {
+        if ('error' in data) {
+            outputEditor.setValue(data['error']);
+        } else if ('output' in data) {
+            var faultStats = data['output']
+            var formattedOutput = ""
+            formattedOutput += "# Fault simulation statistics\n"
+            formattedOutput += "Total simulations   : " + faultStats['total_simulations'] + "\n";
+            formattedOutput += "Termination Reasons : \n";
+            formattedOutput += "- Normal exit with altered output : " + faultStats['termination_reason']['normal-incorrect'] + "\n";
+            formattedOutput += "- Normal exit with correct output : " + faultStats['termination_reason']['normal-correct'] + "\n";
+            formattedOutput += "- Terminated due to timeout       : " + faultStats['termination_reason']['timeout'] + "\n";
+            for (reason in faultStats['termination_reason']) {
+                if (reason.startsWith("SIG"))
+                    formattedOutput += "- Terminated due to signal " + reason + " : " + faultStats['termination_reason'][reason] + "\n";
+            }
+            formattedOutput += "\n\n# Fault effects for normal exits with altered output\n";
+            for (index in faultStats['fault_effects']) {
+                formattedOutput += "- " + faultStats['fault_effects'][index][0] + " ==> " + faultStats['fault_effects'][index][1] + "\n";
+            }
+            outputEditor.setValue(formattedOutput);
+        }
+        document.getElementById('simulationInProgress').value = "false";
+    });
 }
-formattedOutput += "\n\n# Fault effects for normal exits with altered output\n";
-for (index in faultStats['fault_effects']) {
-    formattedOutput += "- " + faultStats['fault_effects'][index][0] + " ==> " + faultStats['fault_effects'][index][1] + "\n";
-}
-outputEditor.setValue(formattedOutput);
 {% endblock output_formatting %}

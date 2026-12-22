@@ -161,7 +161,8 @@
                     if ('error' in data) {
                         outputEditor.setValue(data['error']);
                     } else {
-                        outputEditor.setValue(data['output']);
+                        if ('output' in data)
+                            outputEditor.setValue(data['output']);
                         {% block output_formatting %}
                         {% endblock output_formatting %}
                     }

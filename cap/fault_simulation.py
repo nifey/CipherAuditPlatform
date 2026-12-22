@@ -168,7 +168,8 @@ def one_fault_run(faultaddr, byte_mask, workdir):
         outfile.write(output)
         outfile.write(log)
 
-def run_fault_simulation(annotated_c_file, bitflips, faults_per_byte):
+executor = ThreadPoolExecutor()
+def run_fault_simulation(annotated_c_file, bitflips, faults_per_byte, from_cli, workdir=None):
     """
     Runs the annotated program with fault injection and stores the logs in the workdir
     """
@@ -176,8 +177,9 @@ def run_fault_simulation(annotated_c_file, bitflips, faults_per_byte):
         return ("", "Error: Invalid bitflip value specified")
     if faults_per_byte <= 0:
         return ("", "Error: Invalid faults per byte value specified")
-    workdir = tempfile.TemporaryDirectory().name
-    os.mkdir(workdir)
+    if not workdir:
+        workdir = tempfile.TemporaryDirectory().name
+        os.mkdir(workdir)
     contains_annotation, missed_annotation = has_required_annotations(
             annotated_c_file,
             ["FAULT_INIT", "FAULT_BEGIN", "FAULT_END", "FAULT_OUTPUT"])
@@ -196,14 +198,22 @@ def run_fault_simulation(annotated_c_file, bitflips, faults_per_byte):
     faults = []
     for (startaddr, endaddr) in addr_ranges:
         for faultaddr in range(startaddr,endaddr+1):
-            for i in range(faults_per_byte):
+            fault_pairs = set()
+            while len(fault_pairs) < faults_per_byte:
                 rand_index = random.randint(0,len(all_possible_bitflip_masks[bitflips])-1)
                 byte_mask = all_possible_bitflip_masks[bitflips][rand_index]
-                faults.append((faultaddr, byte_mask))
-    with ThreadPoolExecutor() as executor:
+                if byte_mask == 0:
+                    continue
+                fault_pairs.add((faultaddr, byte_mask))
+            faults.extend(fault_pairs)
+    with open(os.path.join(workdir,"total_faults"), "w") as total_faults_file:
+        total_faults_file.write(str(len(faults)))
+    if from_cli:
         list(tqdm(executor.map(lambda x: one_fault_run(x[0], x[1], workdir), faults),
                   total=len(faults), desc="Simulating faults in the annotated region",
                   colour='Blue'))
+    else:
+        executor.map(lambda x: one_fault_run(x[0], x[1], workdir), faults)
     return (workdir, "")
 
 def get_fault_stats(workdir):
@@ -214,6 +224,8 @@ def get_fault_stats(workdir):
     termination_reason["normal-incorrect"] = 0
     fault_effects = [] # List of tuples of form (original instruction, corrupted instruction)
     errors = []
+    with open(os.path.join(workdir,"total_faults"), "r") as total_faults_file:
+        total_faults = int(total_faults_file.read())
     with open(os.path.join(workdir,"correct_output"), "r") as correct_output_file:
         correct_output = correct_output_file.read()
     for file in os.listdir(workdir):
@@ -252,8 +264,8 @@ def get_fault_stats(workdir):
                     termination_reason["timeout"] += 1
                 else:
                     errors.append(f"{file} is not matching any termination pattern")
-                    total_simulations -= 1
     fault_stats = {}
+    fault_stats["total_faults"] = total_faults
     fault_stats["total_simulations"] = total_simulations
     fault_stats["termination_reason"] = termination_reason
     fault_stats["fault_effects"] = fault_effects
@@ -285,7 +297,7 @@ def simulate_faults(annotated_c_file, bitflips, faults_per_byte):
     3. FAULT_OUTPUT(arrayname, len) : To mark the cipher output present in 
        the array named arrayname which is of length len.
     """
-    workdir, error = run_fault_simulation(annotated_c_file, bitflips, faults_per_byte)
+    workdir, error = run_fault_simulation(annotated_c_file, bitflips, faults_per_byte, True)
     if error != "":
         click.echo(error)
         exit(1)
