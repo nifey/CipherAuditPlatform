@@ -8,6 +8,14 @@
 {% block input_area_heading %}Input CSL Specification{% endblock input_area_heading %}
 {% block output_area_heading %}Output Generated C code{% endblock output_area_heading %}
 
+{% block output_formatting %}
+if ('error' in data) {
+    outputEditor.setValue(data['error']);
+} else if ('output' in data) {
+    outputEditor.setValue(data['output']);
+}
+{% endblock output_formatting %}
+
 {% block initial_input_text %}&ltbegin&gt
     &ltdeclaration&gt
         KEY[16] { 2b 7e 15 16 28 ae d2 a6 ab f7 15 88 09 cf 4f 3c}

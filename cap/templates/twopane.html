@@ -158,14 +158,8 @@
                     return response.json();
                 })
                 .then(data => {
-                    if ('error' in data) {
-                        outputEditor.setValue(data['error']);
-                    } else {
-                        if ('output' in data)
-                            outputEditor.setValue(data['output']);
-                        {% block output_formatting %}
-                        {% endblock output_formatting %}
-                    }
+                    {% block output_formatting %}
+                    {% endblock output_formatting %}
                 })
                 .catch(error => {
                     console.error('Error submitting file:', error);

@@ -28,6 +28,31 @@ if (document.getElementById('simulationInProgress').value == "true") {
 {% endblock get_run_parameters %}
 
 {% block output_formatting %}
+function displayOutput(data) {
+    if ('error' in data) {
+        outputEditor.setValue(data['error']);
+    } else if ('output' in data) {
+        var faultStats = data['output']
+        var formattedOutput = ""
+        formattedOutput += "# Fault simulation statistics\n"
+        formattedOutput += "Total simulations   : " + faultStats['total_simulations'] + "\n";
+        formattedOutput += "Termination Reasons : \n";
+        formattedOutput += "- Normal exit with altered output : " + faultStats['termination_reason']['normal-incorrect'] + "\n";
+        formattedOutput += "- Normal exit with correct output : " + faultStats['termination_reason']['normal-correct'] + "\n";
+        formattedOutput += "- Terminated due to timeout       : " + faultStats['termination_reason']['timeout'] + "\n";
+        for (reason in faultStats['termination_reason']) {
+            if (reason.startsWith("SIG"))
+                formattedOutput += "- Terminated due to signal " + reason + " : " + faultStats['termination_reason'][reason] + "\n";
+        }
+        formattedOutput += "\n\n# Fault effects for normal exits with altered output\n";
+        for (index in faultStats['fault_effects']) {
+            formattedOutput += "- " + faultStats['fault_effects'][index][0] + " ==> " + faultStats['fault_effects'][index][1] + "\n";
+        }
+        outputEditor.setValue(formattedOutput);
+    }
+    document.getElementById('simulationInProgress').value = "false";   
+}
+
 if ('tag' in data) {
     const sleep = ms => new Promise(res => setTimeout(res, ms));
     async function getUpdate(inprogresstag) {
@@ -67,28 +92,9 @@ if ('tag' in data) {
     }
     var inprogresstag = data['tag']
     getUpdate(inprogresstag).then(data => {
-        if ('error' in data) {
-            outputEditor.setValue(data['error']);
-        } else if ('output' in data) {
-            var faultStats = data['output']
-            var formattedOutput = ""
-            formattedOutput += "# Fault simulation statistics\n"
-            formattedOutput += "Total simulations   : " + faultStats['total_simulations'] + "\n";
-            formattedOutput += "Termination Reasons : \n";
-            formattedOutput += "- Normal exit with altered output : " + faultStats['termination_reason']['normal-incorrect'] + "\n";
-            formattedOutput += "- Normal exit with correct output : " + faultStats['termination_reason']['normal-correct'] + "\n";
-            formattedOutput += "- Terminated due to timeout       : " + faultStats['termination_reason']['timeout'] + "\n";
-            for (reason in faultStats['termination_reason']) {
-                if (reason.startsWith("SIG"))
-                    formattedOutput += "- Terminated due to signal " + reason + " : " + faultStats['termination_reason'][reason] + "\n";
-            }
-            formattedOutput += "\n\n# Fault effects for normal exits with altered output\n";
-            for (index in faultStats['fault_effects']) {
-                formattedOutput += "- " + faultStats['fault_effects'][index][0] + " ==> " + faultStats['fault_effects'][index][1] + "\n";
-            }
-            outputEditor.setValue(formattedOutput);
-        }
-        document.getElementById('simulationInProgress').value = "false";
+        displayOutput(data);
     });
+} else {
+    displayOutput(data);
 }
 {% endblock output_formatting %}

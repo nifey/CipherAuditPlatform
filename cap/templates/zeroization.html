@@ -8,5 +8,13 @@
 {% block input_area_heading %}Input Annotated C code{% endblock input_area_heading %}
 {% block output_area_heading %}Zeroization check report{% endblock output_area_heading %}
 
+{% block output_formatting %}
+if ('error' in data) {
+    outputEditor.setValue(data['error']);
+} else if ('output' in data) {
+    outputEditor.setValue(data['output']);
+}
+{% endblock output_formatting %}
+
 {% block initial_input_text %}
 {% endblock initial_input_text %}
