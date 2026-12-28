@@ -36,6 +36,7 @@ b _fault_begin
 command
     printf ">>>Reached _fault_begin "
     frame level 1
+    set $start_addr=$pc
     c
 end
 
@@ -43,6 +44,8 @@ b _fault_end
 command
     printf ">>>Reached _fault_end "
     frame level 1
+    set $end_addr=$pc
+    disassemble /m $start_addr,$end_addr
     c
 end
 
@@ -65,13 +68,13 @@ end
 tb _fault_begin
 command
     printf ">> Original instruction : "
-    x/1i ADDRESS
+    x/1i INSTADDR
     set $byte = ({char}ADDRESS) & 0xff
     set $newbyte = ($byte ^ BYTEMASK) & 0xff
     set {char}ADDRESS = $newbyte
     printf ">> Changed %x to %x at ADDRESS\\n", $byte, $newbyte
     printf ">> Modified instruction : "
-    x/1i ADDRESS
+    x/1i INSTADDR
     c
 end
 
@@ -125,8 +128,28 @@ def oracle_run(workdir):
             click.echo("Error: _fault_end should follow _fault_begin in the trace")
             exit()
         addr_ranges.append((int(trace[i*2][1], 16), int(trace[i*2+1][1], 16)))
-    return correct_output, addr_ranges
 
+    instr_start_addrs = set()
+    instr_addr_to_line_map = {}
+    record = False
+    line_info = None
+    # To account for shift in line numbers
+    line_offset = len(annotation_definitions.split("\n")) - 1
+    for line in log.split("\n"):
+        if line.startswith("Dump of assembler code"):
+            record = True
+        if line.startswith("End of assembler dump"):
+            break
+        if record:
+            m = re.match(r'^([0-9]+)[ \t](.*)', line)
+            if m:
+                line_info = (int(m.groups()[0]) - line_offset, m.groups()[1])
+                continue
+            m = re.match(r'^[ \t]+(0x[0-9a-f]+)[ \t].*', line)
+            if m:
+                addr = int(m.groups()[0], 16)
+                instr_addr_to_line_map[addr] = line_info
+    return correct_output, addr_ranges, instr_addr_to_line_map
 
 def recursive_generate(bitstring_length, n, mask,
                        current_reverse_string, current_pos, generated_list):
@@ -158,9 +181,10 @@ def generate(bitstring_length, n, mask):
 
 all_possible_bitflip_masks = {}
 
-def one_fault_run(faultaddr, byte_mask, workdir):
+def one_fault_run(faultaddr, instr_addr, byte_mask, workdir):
     # Generate the gdbscript with the address and mask to corrupt
     gdbscript = re.sub("ADDRESS", str(hex(faultaddr)), fault_gdbscript)
+    gdbscript = re.sub("INSTADDR", str(hex(instr_addr)), gdbscript)
     gdbscript = re.sub("BYTEMASK", str(hex(byte_mask)), gdbscript)
     filename = "fault-" + str(hex(faultaddr)) + "-" + str(hex(byte_mask))
     log, output = run_gdb(filename+".gdb", gdbscript, workdir)
@@ -189,31 +213,41 @@ def run_fault_simulation(annotated_c_file, bitflips, faults_per_byte, from_cli, 
                          ["FAULT_INIT", "FAULT_BEGIN", "FAULT_END", "FAULT_OUTPUT"])
     if err:
         return ("", err)
-    correct_output, addr_ranges = oracle_run(workdir)
+    correct_output, addr_ranges, instr_addr_to_line_map = oracle_run(workdir)
     with open(os.path.join(workdir,"correct_output"), "w") as correct_output_file:
         correct_output_file.write(correct_output)
+    with open(os.path.join(workdir,"instr_addr_to_line_map"), "w") as instrmapfile:
+        instrmapfile.write(json.dumps(list(instr_addr_to_line_map.items())))
     global all_possible_bitflip_masks
     if bitflips not in all_possible_bitflip_masks:
         all_possible_bitflip_masks[bitflips] = generate(8, bitflips, 0xff)
     faults = []
     for (startaddr, endaddr) in addr_ranges:
         for faultaddr in range(startaddr,endaddr+1):
-            fault_pairs = set()
-            while len(fault_pairs) < faults_per_byte:
+            instr_addr = faultaddr
+            while instr_addr not in instr_addr_to_line_map:
+                # Go back until we reach the instruction start addr
+                instr_addr -= 1
+            _ , code_line = instr_addr_to_line_map[instr_addr]
+            m = re.match(r'[\t ]*FAULT_END.*', code_line)
+            if m:
+                continue    # Don't create faults in the annotated line
+            fault_set = set()
+            while len(fault_set) < faults_per_byte:
                 rand_index = random.randint(0,len(all_possible_bitflip_masks[bitflips])-1)
                 byte_mask = all_possible_bitflip_masks[bitflips][rand_index]
                 if byte_mask == 0:
                     continue
-                fault_pairs.add((faultaddr, byte_mask))
-            faults.extend(fault_pairs)
+                fault_set.add((faultaddr, instr_addr, byte_mask))
+            faults.extend(fault_set)
     with open(os.path.join(workdir,"total_faults"), "w") as total_faults_file:
         total_faults_file.write(str(len(faults)))
     if from_cli:
-        list(tqdm(executor.map(lambda x: one_fault_run(x[0], x[1], workdir), faults),
+        list(tqdm(executor.map(lambda x: one_fault_run(x[0], x[1], x[2], workdir), faults),
                   total=len(faults), desc="Simulating faults in the annotated region",
                   colour='Blue'))
     else:
-        executor.map(lambda x: one_fault_run(x[0], x[1], workdir), faults)
+        executor.map(lambda x: one_fault_run(x[0], x[1], x[2], workdir), faults)
     return (workdir, "")
 
 def get_fault_stats(workdir):
@@ -228,10 +262,19 @@ def get_fault_stats(workdir):
         total_faults = int(total_faults_file.read())
     with open(os.path.join(workdir,"correct_output"), "r") as correct_output_file:
         correct_output = correct_output_file.read()
+    with open(os.path.join(workdir,"instr_addr_to_line_map"), "r") as instrmapfile:
+        instr_addr_to_line_map = dict(json.loads(instrmapfile.read()))
     for file in os.listdir(workdir):
         if file.endswith(".log"):
             total_simulations += 1
             with open(os.path.join(workdir,file), "r") as infile:
+                faultaddr, byte_mask = [int(x, 16) for x in file[6:-4].split("-")]
+                instr_addr = faultaddr
+                while instr_addr not in instr_addr_to_line_map:
+                    # Go back until we reach the instruction start addr
+                    instr_addr -= 1
+                line_num, line_code = instr_addr_to_line_map[instr_addr]
+
                 data = infile.read()
                 if "Terminated with Signal" in data:
                     signal = ""
@@ -259,7 +302,8 @@ def get_fault_stats(workdir):
                         termination_reason["normal-incorrect"] += 1
                         orig_inst = data.split(">> Original instruction")[1].split("\\n")[0].split("\\t")[1]
                         mod_inst = data.split(">> Modified instruction")[1].split("\\n")[0].split("\\t")[1]
-                        fault_effects.append((orig_inst,mod_inst))
+                        fault_effects.append((line_num,faultaddr,byte_mask,
+                                              line_code,orig_inst,mod_inst))
                 elif "TIMEOUT REACHED" in data:
                     termination_reason["timeout"] += 1
                 else:
@@ -268,7 +312,10 @@ def get_fault_stats(workdir):
     fault_stats["total_faults"] = total_faults
     fault_stats["total_simulations"] = total_simulations
     fault_stats["termination_reason"] = termination_reason
-    fault_stats["fault_effects"] = fault_effects
+    fault_effects.sort(key=lambda x : x[2])
+    fault_effects.sort(key=lambda x : x[1])
+    fault_effects.sort(key=lambda x : x[0])
+    fault_stats["fault_effects"] = sorted(fault_effects)
     fault_stats["errors"] = errors
     return fault_stats
 
@@ -326,5 +373,10 @@ def simulate_faults(annotated_c_file, bitflips, faults_per_byte):
     click.echo("\t- {:15s} : {:10d}".format("Correct output", termination_reason["normal-correct"]))
     click.echo("\t- {:15s} : {:10d}".format("Changed output", termination_reason["normal-incorrect"]))
     click.echo("Fault instruction corruptions that changed output")
-    for (orig_inst, mod_inst) in fault_stats["fault_effects"]:
-        click.echo("\t {:30s} ==> {:30s}".format(orig_inst, mod_inst))
+    current_line_num = None
+    for (line_num,faultaddr,byte_mask,
+         line_code,orig_inst,mod_inst) in fault_stats["fault_effects"]:
+        if line_num != current_line_num:
+            click.echo(f"{str(line_num)}:{line_code}")
+            current_line_num = line_num
+        click.echo("\t {:30s} =0x{:02x}=> {:30s}".format(orig_inst, byte_mask, mod_inst))

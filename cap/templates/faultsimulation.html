@@ -45,8 +45,21 @@ function displayOutput(data) {
                 formattedOutput += "- Terminated due to signal " + reason + " : " + faultStats['termination_reason'][reason] + "\n";
         }
         formattedOutput += "\n\n# Fault effects for normal exits with altered output\n";
-        for (index in faultStats['fault_effects']) {
-            formattedOutput += "- " + faultStats['fault_effects'][index][0] + " ==> " + faultStats['fault_effects'][index][1] + "\n";
+        currentLine = 0
+        for (var index = 0; index < faultStats['fault_effects'].length; index++) {
+            var lineNum = faultStats['fault_effects'][index][0];
+            var faultAddr = faultStats['fault_effects'][index][1];
+            var byteMask = faultStats['fault_effects'][index][2];
+            var lineCode = faultStats['fault_effects'][index][3];
+            var origInst = faultStats['fault_effects'][index][4];
+            var modInst = faultStats['fault_effects'][index][5];
+            if (currentLine != lineNum) {
+                formattedOutput += "\n" + String(lineNum) + ":" + lineCode + "\n";
+                currentLine = lineNum
+            }
+            formattedOutput += "- " + origInst + " =0x" +
+                                byteMask.toString(16).padStart(2, '0') +
+                                "=> " + modInst + "\n";
         }
         outputEditor.setValue(formattedOutput);
     }

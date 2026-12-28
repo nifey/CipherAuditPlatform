@@ -38,7 +38,7 @@ def compile_with_annotations(file, workdir, annotation_definitions, required_ann
         with open(os.path.join(workdir, "file.c"), "w+") as outfile:
             outfile.write(annotation_definitions)
             outfile.write(data)
-    command = ["gcc", os.path.join(workdir,"file.c"), "-o", os.path.join(workdir,"bin")]
+    command = ["gcc", os.path.join(workdir,"file.c"), "-g", "-o", os.path.join(workdir,"bin")]
     process = subprocess.run(command, capture_output=True)
     if process.returncode != 0:
         return "Compilation with GCC failed: " + process.stderr.decode()
